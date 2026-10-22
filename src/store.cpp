@@ -94,6 +94,7 @@ const char* plainroot_state_result_name_v1(plainroot_state_result_v1 result) {
     case PLAINROOT_STATE_CALLBACK_FAILED: return "callback_failed";
     case PLAINROOT_STATE_WAKEUP_FAILED: return "wakeup_failed";
     case PLAINROOT_STATE_SEALED: return "sealed";
+    case PLAINROOT_STATE_STALE: return "stale";
   }
   return "unknown_result";
 }

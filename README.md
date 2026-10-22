@@ -11,8 +11,9 @@ when its base revision is still current. A stale writer receives an explicit
 conflict and decides whether and how to retry.
 
 Persistent desktop preferences remain owned by `plainroot-settingsd`;
-configuration loading remains in `plainroot-config`. Domain validation will
-live in a separate library and can later be called before a state commit.
+configuration loading remains in `plainroot-config`. Input validation lives in
+the separate `plainroot-validation` library; callers may validate and parse a
+form draft before accepting it without adding a validator dependency here.
 
 ## Build and run the CLI example
 
@@ -26,8 +27,8 @@ meson test -C build --print-errorlogs
 ```
 
 The test suite covers the C ABI, typed C++ API, update hooks, ordered
-notifications, callback lifetime, queue limits, and concurrent writers racing
-from the same snapshot.
+notifications, callback lifetime, queue limits, concurrent writers racing
+from the same snapshot, and form draft/validation transitions.
 
 Meson installs `libplainroot-state`, the C and C++ headers, and
 `plainroot-state.pc`. The installed library can be consumed through
@@ -119,6 +120,36 @@ subscriptions before releasing the store. Callback arguments are borrowed for
 the duration of the callback. C callers may retain a batch or snapshot; C++
 callbacks can request owned before/after snapshots from `ChangeBatchView`.
 
+## Headless form state
+
+`plainroot/state/form.h` and `form.hpp` provide a thread-safe form controller
+that can be used by CLI programs, graphical applications, and other consumers
+without a UI or validator dependency. A form has a fixed set of named fields.
+Each field tracks raw draft text, its accepted baseline text and typed value,
+the current parsed value when valid, touched and dirty state, diagnostics, and
+validation status. A field is dirty when its raw text differs from the
+accepted baseline or a valid parsed value differs from its accepted typed
+value. Accepted values use the same bool, signed/unsigned integer, finite
+double, and UTF-8 text types as the state store.
+
+The caller runs validation and parsing through `plainroot-validation` or its
+own policy, then returns the result to the form controller. Each validation
+attempt has a field-specific generation. A newer edit, validation request, or
+reset makes earlier results stale; stale completions are ignored. Diagnostics
+are copied as stable codes and caller-formatted messages, so the controller
+does not localize or interpret validator output.
+For asynchronous work, begin validation first, then use a snapshot only when
+the field is still pending at the returned generation. The C++ wrapper provides
+`FormValidationRequest` to capture that draft/token pair and reports `STALE` if
+an edit races the capture.
+
+`accept()` updates the baseline and accepted typed value only when every field
+is valid. `reset()` restores the latest accepted values, clears touched state
+and diagnostics, and invalidates pending results. Immutable form snapshots
+carry a revision and remain readable after later updates. The controller does
+not run callbacks or start threads; consumers decide which thread performs
+validation and marshal completion to their UI or CLI event loop as needed.
+
 ## Resource limits
 
 The default maximums are 4,096 keys, 1 MiB per text value, 16 MiB for one
@@ -132,11 +163,12 @@ older struct-size prefix.
 
 ## Status
 
-The standalone store, update hooks, bounded ordered notifications, and owner-
-thread dispatch are in place. `plainroot-toolkit` now adapts notifications to
-its application loop, and Lua views can bind selected values to an
-application-owned store. Independent validation and form state remain later
-roadmap stages. See the
+The standalone store, update hooks, bounded ordered notifications, owner-thread
+dispatch, and headless form controller are in place. The separate
+`plainroot-validation` library provides parsing and validation. `plainroot-toolkit`
+adapts store notifications to its application loop, and Lua views can bind
+selected values to an application-owned store. Lua form-controller bindings
+remain toolkit work. See the
 [state management roadmap](../plainroot-docs/plainroot-state-roadmap.md) for
 the API decisions and delivery sequence.
 

@@ -1,4 +1,5 @@
 #include <plainroot/state/state.h>
+#include <plainroot/state/form.h>
 
 #include <stddef.h>
 #include <stdio.h>
@@ -83,6 +84,84 @@ static void observer_destroy(void *opaque) {
   context->destroyed++;
 }
 
+static int test_form_c_api(void) {
+  plainroot_state_form_field_definition_v1 field_definition = {0};
+  field_definition.struct_size = sizeof(field_definition);
+  field_definition.name = "age";
+  field_definition.name_size = sizeof("age") - 1;
+  field_definition.initial_value = "4";
+  field_definition.initial_value_size = sizeof("4") - 1;
+  field_definition.has_initial_accepted_value = 1;
+  field_definition.initial_accepted_value.struct_size =
+      sizeof(plainroot_state_value_v1);
+  field_definition.initial_accepted_value.type = PLAINROOT_STATE_VALUE_I64;
+  field_definition.initial_accepted_value.as.i64 = 4;
+
+  plainroot_state_form *form = NULL;
+  CHECK(plainroot_state_form_create_v1(&field_definition, 1, NULL, &form) ==
+        PLAINROOT_STATE_OK);
+  plainroot_state_form_snapshot *snapshot = NULL;
+  CHECK(plainroot_state_form_snapshot_acquire_v1(form, &snapshot) ==
+        PLAINROOT_STATE_OK);
+
+  plainroot_state_form_field_v1 field = {0};
+  field.struct_size = sizeof(field);
+  CHECK(plainroot_state_form_snapshot_field_v1(snapshot, 0, &field) ==
+        PLAINROOT_STATE_OK);
+  CHECK(field.has_accepted_value == 1 &&
+        field.accepted_value.type == PLAINROOT_STATE_VALUE_I64 &&
+        field.accepted_value.as.i64 == 4 && field.has_parsed_value == 0);
+
+  uint64_t first_generation = 0;
+  uint64_t generation = 0;
+  CHECK(plainroot_state_form_set_draft_v1(form, "age", 3, "5", 1, 1,
+                                           &generation) == PLAINROOT_STATE_OK);
+  CHECK(plainroot_state_form_begin_validation_v1(form, "age", 3,
+                                                  &first_generation) ==
+        PLAINROOT_STATE_OK);
+  CHECK(plainroot_state_form_begin_validation_v1(form, "age", 3,
+                                                  &generation) ==
+        PLAINROOT_STATE_OK);
+  plainroot_state_value_v1 parsed = {0};
+  parsed.struct_size = sizeof(parsed);
+  parsed.type = PLAINROOT_STATE_VALUE_I64;
+  parsed.as.i64 = 5;
+  uint8_t applied = 1;
+  CHECK(plainroot_state_form_complete_validation_v1(
+            form, "age", 3, first_generation, 1, &parsed, NULL, 0,
+            &applied) == PLAINROOT_STATE_STALE);
+  CHECK(applied == 0);
+  CHECK(plainroot_state_form_complete_validation_v1(
+            form, "age", 3, generation, 1, &parsed, NULL, 0,
+            &applied) == PLAINROOT_STATE_OK);
+  CHECK(applied == 1);
+  plainroot_state_form_snapshot_release_v1(snapshot);
+  CHECK(plainroot_state_form_snapshot_acquire_v1(form, &snapshot) ==
+        PLAINROOT_STATE_OK);
+  field = (plainroot_state_form_field_v1){0};
+  field.struct_size = sizeof(field);
+  CHECK(plainroot_state_form_snapshot_field_v1(snapshot, 0, &field) ==
+        PLAINROOT_STATE_OK);
+  CHECK(field.has_parsed_value == 1 &&
+        field.parsed_value.type == PLAINROOT_STATE_VALUE_I64 &&
+        field.parsed_value.as.i64 == 5 &&
+        field.accepted_value.as.i64 == 4 && field.dirty == 1);
+  CHECK(plainroot_state_form_accept_v1(form) == PLAINROOT_STATE_OK);
+  plainroot_state_form_snapshot_release_v1(snapshot);
+  CHECK(plainroot_state_form_snapshot_acquire_v1(form, &snapshot) ==
+        PLAINROOT_STATE_OK);
+  field = (plainroot_state_form_field_v1){0};
+  field.struct_size = sizeof(field);
+  CHECK(plainroot_state_form_snapshot_field_v1(snapshot, 0, &field) ==
+        PLAINROOT_STATE_OK);
+  CHECK(field.baseline_size == 1 && memcmp(field.baseline, "5", 1) == 0 &&
+        field.accepted_value.type == PLAINROOT_STATE_VALUE_I64 &&
+        field.accepted_value.as.i64 == 5 && field.dirty == 0);
+  plainroot_state_form_snapshot_release_v1(snapshot);
+  plainroot_state_form_release_v1(form);
+  return 0;
+}
+
 int main(void) {
   plainroot_state_key_definition_v1 definitions[] = {
       {
@@ -102,6 +181,7 @@ int main(void) {
   CHECK(plainroot_state_abi_version_v1() == 1);
   CHECK(strcmp(plainroot_state_result_name_v1(PLAINROOT_STATE_CONFLICT),
                "conflict") == 0);
+  CHECK(test_form_c_api() == 0);
   CHECK(plainroot_state_store_create_v1(definitions, 2, NULL, &store) ==
         PLAINROOT_STATE_OK);
   CHECK(store != NULL);

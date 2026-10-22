@@ -22,6 +22,7 @@ state_library = library(
   'src/value.cpp',
   'src/notifications.cpp',
   'src/update.cpp',
+  'src/form.cpp',
   include_directories: public_inc,
   dependencies: [threads_dep],
   cpp_args: ['-DPLAINROOT_STATE_BUILD', '-fvisibility-inlines-hidden'],
@@ -38,6 +39,8 @@ install_headers(
   'include/plainroot/state/export.h',
   'include/plainroot/state/state.h',
   'include/plainroot/state/state.hpp',
+  'include/plainroot/state/form.h',
+  'include/plainroot/state/form.hpp',
   subdir: 'plainroot/state',
 )
 
@@ -95,3 +98,12 @@ state_concurrency_test = executable(
   install: false,
 )
 test('state-concurrency', state_concurrency_test, timeout: 30)
+
+state_form_test = executable(
+  'plainroot-state-form-test',
+  'tests/form_test.cpp',
+  include_directories: public_inc,
+  link_with: state_library,
+  install: false,
+)
+test('state-form', state_form_test)

@@ -44,6 +44,7 @@ typedef enum plainroot_state_result_v1 {
   PLAINROOT_STATE_CALLBACK_FAILED = 23,
   PLAINROOT_STATE_WAKEUP_FAILED = 24,
   PLAINROOT_STATE_SEALED = 25,
+  PLAINROOT_STATE_STALE = 26,
 } plainroot_state_result_v1;
 
 typedef enum plainroot_state_value_type_v1 {

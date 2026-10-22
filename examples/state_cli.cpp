@@ -1,9 +1,11 @@
 #include <plainroot/state/state.hpp>
+#include <plainroot/state/form.hpp>
 
 #include <iomanip>
 #include <iostream>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -90,5 +92,78 @@ int main() {
     return 1;
   }
   std::cout << "stale update B rejected with a whole-store revision conflict\n";
+
+  using plainroot::state::FormController;
+  using plainroot::state::FormDiagnostic;
+  using plainroot::state::FormFieldDefinition;
+  using plainroot::state::FormFieldSnapshot;
+  using plainroot::state::FormSnapshot;
+  FormController profile_form;
+  if (!report(FormController::create(
+                  {FormFieldDefinition{"display_name", ""},
+                   FormFieldDefinition{"email", ""}},
+                  profile_form),
+              "create profile form"))
+    return 1;
+
+  uint64_t field_generation = 0;
+  if (!report(profile_form.set_draft("display_name", "Ada", field_generation),
+              "edit display name") ||
+      !report(profile_form.set_draft("email", "", field_generation),
+              "edit email"))
+    return 1;
+
+  bool validation_applied = false;
+  const std::vector<std::pair<std::string_view, std::string_view>> inputs = {
+      {"display_name", "Ada"}, {"email", ""}};
+  for (const auto& [field, value] : inputs) {
+    uint64_t generation = 0;
+    if (!report(profile_form.begin_validation(field, generation),
+                "start form validation"))
+      return 1;
+    const bool nonempty = !value.empty();
+    std::vector<FormDiagnostic> diagnostics;
+    if (!nonempty)
+      diagnostics.push_back({"required", "This field is required"});
+    if (!report(profile_form.complete_validation(field, generation, nonempty,
+                                                  diagnostics,
+                                                  validation_applied),
+                "complete form validation") ||
+        !validation_applied)
+      return 1;
+  }
+
+  FormSnapshot form_snapshot;
+  if (!report(profile_form.snapshot(form_snapshot), "read form snapshot"))
+    return 1;
+  FormFieldSnapshot display_name;
+  if (!report(form_snapshot.field(0, display_name), "read form field"))
+    return 1;
+  FormFieldSnapshot email_field;
+  if (!report(form_snapshot.field(1, email_field), "read email feedback"))
+    return 1;
+  std::cout << "form draft: " << display_name.draft
+            << (display_name.dirty ? " (dirty)" : " (clean)")
+            << ", validation: "
+            << (display_name.validation_state == PLAINROOT_STATE_FORM_VALID
+                    ? "valid"
+                    : "not valid")
+            << '\n';
+  if (!email_field.diagnostics.empty())
+    std::cout << "email feedback [" << email_field.diagnostics[0].code
+              << "]: " << email_field.diagnostics[0].message << '\n';
+  if (!report(profile_form.set_draft("email", "ada@example.org",
+                                     field_generation),
+              "correct email"))
+    return 1;
+  uint64_t email_generation = 0;
+  if (!report(profile_form.begin_validation("email", email_generation),
+              "restart email validation") ||
+      !report(profile_form.complete_validation("email", email_generation,
+                                                true, {}, validation_applied),
+              "complete email validation") ||
+      !validation_applied)
+    return 1;
+  if (!report(profile_form.accept(), "accept validated form")) return 1;
   return 0;
 }
