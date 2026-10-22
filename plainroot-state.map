@@ -1,0 +1,5 @@
+PLAINROOT_STATE_0.1 {
+  global:
+    plainroot_state_*;
+  local: *;
+};
