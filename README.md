@@ -63,6 +63,8 @@ silently reused. The C++ header provides move-only RAII handles and typed
 - A commit on a closed store returns `CLOSED`. Closing is idempotent, prevents
   future commits, and leaves retained snapshots readable. Releasing a handle
   does not close other retained users.
+- The owner thread may clear a wakeup after close to release its borrowed
+  callback context; installing a new wakeup on a closed store is rejected.
 - Store and snapshot reads, store closure, and commits are synchronized.
   A transaction is single-owner and must not be used concurrently. The
   library starts no worker threads.
@@ -131,8 +133,10 @@ older struct-size prefix.
 ## Status
 
 The standalone store, update hooks, bounded ordered notifications, and owner-
-thread dispatch are in place. Toolkit integration, independent validation,
-and form state remain later roadmap stages. See the
+thread dispatch are in place. `plainroot-toolkit` now adapts notifications to
+its application loop, and Lua views can bind selected values to an
+application-owned store. Independent validation and form state remain later
+roadmap stages. See the
 [state management roadmap](../plainroot-docs/plainroot-state-roadmap.md) for
 the API decisions and delivery sequence.
 

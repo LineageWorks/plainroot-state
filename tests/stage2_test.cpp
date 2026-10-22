@@ -486,6 +486,19 @@ bool test_failed_callbacks_and_wakeup() {
   return true;
 }
 
+bool test_clear_wakeup_after_close() {
+  Store store;
+  Key<int64_t> count;
+  Key<std::string> name;
+  CHECK(create_store(store, count, name));
+
+  WakeupState wakeup_state;
+  CHECK(store.set_wakeup(failed_wakeup, &wakeup_state) == PLAINROOT_STATE_OK);
+  CHECK(store.close() == PLAINROOT_STATE_OK);
+  CHECK(store.set_wakeup(nullptr) == PLAINROOT_STATE_OK);
+  return true;
+}
+
 bool test_self_unsubscribe_defers_context_destruction() {
   Store store;
   Key<int64_t> count;
@@ -573,6 +586,8 @@ int main() {
   if (!test_queue_limit_failures_and_owner_thread())
     return 1;
   if (!test_failed_callbacks_and_wakeup())
+    return 1;
+  if (!test_clear_wakeup_after_close())
     return 1;
   if (!test_self_unsubscribe_defers_context_destruction())
     return 1;

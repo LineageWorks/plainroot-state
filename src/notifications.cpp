@@ -276,7 +276,7 @@ plainroot_state_store_set_wakeup_v1(plainroot_state_store *store,
     std::shared_ptr<plainroot::state::detail::WakeupHook> previous;
     {
       std::lock_guard lock(store->data->mutex);
-      if (store->data->closed)
+      if (store->data->closed && wakeup != nullptr)
         return PLAINROOT_STATE_CLOSED;
       previous = store->data->wakeup;
       if (previous != nullptr &&

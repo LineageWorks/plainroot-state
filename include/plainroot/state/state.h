@@ -179,8 +179,9 @@ PLAINROOT_STATE_API plainroot_state_result_v1
 plainroot_state_store_acquire_snapshot_v1(
     const plainroot_state_store *store, plainroot_state_snapshot **output);
 /* Owner-thread operation. The context is borrowed until the hook is replaced
- * or cleared and all in-flight calls have returned. A failed wakeup does not
- * roll back an already published commit. */
+ * or cleared and all in-flight calls have returned. Clearing is permitted
+ * after close; installing a hook on a closed store is not. A failed wakeup
+ * does not roll back an already published commit. */
 PLAINROOT_STATE_API plainroot_state_result_v1
 plainroot_state_store_set_wakeup_v1(
     plainroot_state_store *store, plainroot_state_wakeup_fn_v1 wakeup,
