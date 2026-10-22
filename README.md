@@ -21,8 +21,12 @@ The project builds on its own with Meson:
 ```sh
 meson setup build
 meson compile -C build
+meson test -C build --print-errorlogs
 ./build/plainroot-state-cli
 ```
+
+The test suite covers the C ABI, typed C++ API and transaction semantics, and
+concurrent writers racing from the same snapshot.
 
 Meson installs `libplainroot-state`, the C and C++ headers, and
 `plainroot-state.pc`. The installed library can be consumed through

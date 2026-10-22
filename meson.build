@@ -55,3 +55,31 @@ executable(
   link_with: state_library,
   install: false,
 )
+
+state_api_test = executable(
+  'plainroot-state-api-test',
+  'tests/state_api_test.cpp',
+  include_directories: public_inc,
+  link_with: state_library,
+  install: false,
+)
+test('state-api', state_api_test)
+
+state_c_api_test = executable(
+  'plainroot-state-c-api-test',
+  'tests/c_api_test.c',
+  include_directories: public_inc,
+  link_with: state_library,
+  install: false,
+)
+test('state-c-api', state_c_api_test)
+
+state_concurrency_test = executable(
+  'plainroot-state-concurrency-test',
+  'tests/concurrency_test.cpp',
+  include_directories: public_inc,
+  dependencies: [threads_dep],
+  link_with: state_library,
+  install: false,
+)
+test('state-concurrency', state_concurrency_test, timeout: 30)
