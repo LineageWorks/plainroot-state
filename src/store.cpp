@@ -2,7 +2,9 @@
 
 #include <limits>
 #include <new>
+#include <cstddef>
 #include <string_view>
+#include <thread>
 
 namespace {
 
@@ -85,6 +87,13 @@ const char* plainroot_state_result_name_v1(plainroot_state_result_v1 result) {
     case PLAINROOT_STATE_IDENTITY_EXHAUSTED: return "identity_exhausted";
     case PLAINROOT_STATE_ALREADY_CONSUMED: return "already_consumed";
     case PLAINROOT_STATE_NON_FINITE_NUMBER: return "non_finite_number";
+    case PLAINROOT_STATE_REJECTED: return "rejected";
+    case PLAINROOT_STATE_IGNORED: return "ignored";
+    case PLAINROOT_STATE_WRONG_THREAD: return "wrong_thread";
+    case PLAINROOT_STATE_REENTRANT_OPERATION: return "reentrant_operation";
+    case PLAINROOT_STATE_CALLBACK_FAILED: return "callback_failed";
+    case PLAINROOT_STATE_WAKEUP_FAILED: return "wakeup_failed";
+    case PLAINROOT_STATE_SEALED: return "sealed";
   }
   return "unknown_result";
 }
@@ -102,7 +111,10 @@ plainroot_state_result_v1 plainroot_state_store_create_v1(
 
     Limits limits;
     if (options != nullptr) {
-      if (options->struct_size < sizeof(plainroot_state_store_options_v1))
+      constexpr size_t legacy_size =
+          offsetof(plainroot_state_store_options_v1, maximum_snapshot_bytes) +
+          sizeof(plainroot_state_store_options_v1::maximum_snapshot_bytes);
+      if (options->struct_size < legacy_size)
         return PLAINROOT_STATE_INVALID_ARGUMENT;
       if (options->maximum_keys != 0)
         limits.maximum_keys = options->maximum_keys;
@@ -110,6 +122,18 @@ plainroot_state_result_v1 plainroot_state_store_create_v1(
         limits.maximum_text_bytes = options->maximum_text_bytes;
       if (options->maximum_snapshot_bytes != 0)
         limits.maximum_snapshot_bytes = options->maximum_snapshot_bytes;
+      constexpr size_t subscriptions_size =
+          offsetof(plainroot_state_store_options_v1, maximum_subscriptions) +
+          sizeof(plainroot_state_store_options_v1::maximum_subscriptions);
+      constexpr size_t batches_size =
+          offsetof(plainroot_state_store_options_v1, maximum_pending_batches) +
+          sizeof(plainroot_state_store_options_v1::maximum_pending_batches);
+      if (options->struct_size >= subscriptions_size &&
+          options->maximum_subscriptions != 0)
+        limits.maximum_subscriptions = options->maximum_subscriptions;
+      if (options->struct_size >= batches_size &&
+          options->maximum_pending_batches != 0)
+        limits.maximum_pending_batches = options->maximum_pending_batches;
     }
     if (definition_count > limits.maximum_keys ||
         definition_count > std::numeric_limits<uint32_t>::max())
@@ -151,6 +175,7 @@ plainroot_state_result_v1 plainroot_state_store_create_v1(
     store_data->schema = schema;
     store_data->current = std::move(initial);
     store_data->limits = limits;
+    store_data->dispatcher_owner = std::this_thread::get_id();
 
     auto handle = std::make_unique<plainroot_state_store>();
     handle->data = std::move(store_data);
@@ -173,6 +198,8 @@ void plainroot_state_store_release_v1(plainroot_state_store* store) {
 plainroot_state_result_v1
 plainroot_state_store_close_v1(plainroot_state_store* store) {
   if (store == nullptr) return PLAINROOT_STATE_INVALID_ARGUMENT;
+  if (plainroot::state::detail::update_callback_active(store->data.get()))
+    return PLAINROOT_STATE_REENTRANT_OPERATION;
   return guarded([&]() -> plainroot_state_result_v1 {
     std::lock_guard lock(store->data->mutex);
     store->data->closed = true;

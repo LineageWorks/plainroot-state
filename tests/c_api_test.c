@@ -1,5 +1,6 @@
 #include <plainroot/state/state.h>
 
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -10,6 +11,77 @@
       return 1; \
     } \
   } while (0)
+
+typedef struct update_context {
+  const plainroot_state_store *store;
+  plainroot_state_key_v1 key;
+  uint32_t transform_calls;
+  plainroot_state_result_v1 nested_result;
+} update_context;
+
+static plainroot_state_result_v1 nested_transform(
+    const plainroot_state_snapshot *base,
+    plainroot_state_transaction *draft, void *context) {
+  (void)base;
+  (void)draft;
+  (void)context;
+  return PLAINROOT_STATE_OK;
+}
+
+static plainroot_state_result_v1 update_transform(
+    const plainroot_state_snapshot *base,
+    plainroot_state_transaction *draft, void *opaque) {
+  (void)base;
+  update_context *context = (update_context *)opaque;
+  context->transform_calls++;
+  plainroot_state_value_v1 value = {0};
+  value.struct_size = sizeof(value);
+  value.type = PLAINROOT_STATE_VALUE_BOOL;
+  value.as.boolean = 0;
+  plainroot_state_result_v1 result =
+      plainroot_state_transaction_set_v1(draft, context->key, &value);
+  if (result != PLAINROOT_STATE_OK) return result;
+  uint64_t nested_revision = 0;
+  context->nested_result = plainroot_state_store_update_v1(
+      context->store, nested_transform, NULL, NULL, NULL, &nested_revision);
+  return PLAINROOT_STATE_OK;
+}
+
+static plainroot_state_result_v1 update_check(
+    const plainroot_state_transaction *draft, void *opaque) {
+  update_context *context = (update_context *)opaque;
+  plainroot_state_value_v1 value = {0};
+  value.struct_size = sizeof(value);
+  const plainroot_state_result_v1 result =
+      plainroot_state_transaction_get_v1(draft, context->key, &value);
+  if (result != PLAINROOT_STATE_OK) return result;
+  if (value.type != PLAINROOT_STATE_VALUE_BOOL || value.as.boolean != 0)
+    return PLAINROOT_STATE_REJECTED;
+  return PLAINROOT_STATE_OK;
+}
+
+typedef struct observer_context {
+  uint32_t calls;
+  uint32_t destroyed;
+  uint64_t revision;
+} observer_context;
+
+static plainroot_state_result_v1 observer_reaction(
+    const plainroot_state_change_batch *batch, void *opaque) {
+  observer_context *context = (observer_context *)opaque;
+  size_t changed_keys = 0;
+  const plainroot_state_result_v1 result =
+      plainroot_state_change_batch_key_count_v1(batch, &changed_keys);
+  if (result != PLAINROOT_STATE_OK || changed_keys != 1)
+    return PLAINROOT_STATE_INTERNAL_ERROR;
+  context->calls++;
+  return plainroot_state_change_batch_revision_v1(batch, &context->revision);
+}
+
+static void observer_destroy(void *opaque) {
+  observer_context *context = (observer_context *)opaque;
+  context->destroyed++;
+}
 
 int main(void) {
   plainroot_state_key_definition_v1 definitions[] = {
@@ -139,6 +211,86 @@ int main(void) {
   plainroot_state_snapshot_release_v1(current);
   plainroot_state_snapshot_release_v1(initial);
   plainroot_state_store_release_v1(store);
+
+  plainroot_state_store_options_v1 old_options = {0};
+  old_options.struct_size =
+      (uint32_t)offsetof(plainroot_state_store_options_v1,
+                         maximum_subscriptions);
+  old_options.maximum_keys = 2;
+  plainroot_state_store *stage_store = NULL;
+  CHECK(plainroot_state_store_create_v1(definitions, 2, &old_options,
+                                        &stage_store) == PLAINROOT_STATE_OK);
+  CHECK(stage_store != NULL);
+
+  plainroot_state_key_v1 stage_enabled = {0};
+  CHECK(plainroot_state_store_get_key_v1(stage_store, "enabled", 7,
+                                         &stage_enabled) == PLAINROOT_STATE_OK);
+  update_context update = {
+      .store = stage_store,
+      .key = stage_enabled,
+      .transform_calls = 0,
+      .nested_result = PLAINROOT_STATE_OK,
+  };
+  uint64_t stage_revision = 0;
+  CHECK(plainroot_state_store_update_v1(stage_store, update_transform, NULL,
+                                        update_check, &update,
+                                        &stage_revision) == PLAINROOT_STATE_OK);
+  CHECK(stage_revision == 1 && update.transform_calls == 1);
+  CHECK(update.nested_result == PLAINROOT_STATE_REENTRANT_OPERATION);
+
+  observer_context observer = {0};
+  plainroot_state_subscription_options_v1 subscription_options = {0};
+  subscription_options.struct_size = sizeof(subscription_options);
+  subscription_options.keys = &stage_enabled;
+  subscription_options.key_count = 1;
+  subscription_options.reaction = observer_reaction;
+  subscription_options.context = &observer;
+  subscription_options.destroy_context = observer_destroy;
+  plainroot_state_subscription *subscription = NULL;
+  plainroot_state_snapshot *registered_at = NULL;
+  CHECK(plainroot_state_store_subscribe_and_snapshot_v1(
+            stage_store, &subscription_options, &subscription,
+            &registered_at) == PLAINROOT_STATE_OK);
+  CHECK(registered_at != NULL && subscription != NULL);
+  CHECK(plainroot_state_snapshot_revision_v1(registered_at, &stage_revision) ==
+        PLAINROOT_STATE_OK);
+  CHECK(stage_revision == 1);
+
+  plainroot_state_snapshot *stage_base = NULL;
+  CHECK(plainroot_state_store_acquire_snapshot_v1(stage_store, &stage_base) ==
+        PLAINROOT_STATE_OK);
+  plainroot_state_transaction *stage_transaction = NULL;
+  CHECK(plainroot_state_transaction_begin_v1(stage_base, &stage_transaction) ==
+        PLAINROOT_STATE_OK);
+  plainroot_state_value_v1 enabled_value = {0};
+  enabled_value.struct_size = sizeof(enabled_value);
+  enabled_value.type = PLAINROOT_STATE_VALUE_BOOL;
+  enabled_value.as.boolean = 1;
+  CHECK(plainroot_state_transaction_set_v1(stage_transaction, stage_enabled,
+                                           &enabled_value) ==
+        PLAINROOT_STATE_OK);
+  CHECK(plainroot_state_transaction_commit_v1(stage_transaction,
+                                              &stage_revision) ==
+        PLAINROOT_STATE_OK);
+  CHECK(stage_revision == 2);
+  plainroot_state_dispatch_report_v1 dispatch_report = {0};
+  dispatch_report.struct_size = sizeof(dispatch_report);
+  CHECK(plainroot_state_store_dispatch_v1(stage_store, 4, &dispatch_report) ==
+        PLAINROOT_STATE_OK);
+  CHECK(dispatch_report.batches_processed == 1 &&
+        dispatch_report.work_remaining == 0);
+  CHECK(observer.calls == 1 && observer.revision == 2);
+  CHECK(plainroot_state_subscription_unsubscribe_v1(stage_store,
+                                                     subscription) ==
+        PLAINROOT_STATE_OK);
+  CHECK(observer.destroyed == 1);
+
+  plainroot_state_transaction_release_v1(stage_transaction);
+  plainroot_state_snapshot_release_v1(stage_base);
+  plainroot_state_snapshot_release_v1(registered_at);
+  plainroot_state_subscription_release_v1(subscription);
+  CHECK(plainroot_state_store_close_v1(stage_store) == PLAINROOT_STATE_OK);
+  plainroot_state_store_release_v1(stage_store);
   puts("C API tests passed");
   return 0;
 }

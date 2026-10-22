@@ -5,6 +5,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <new>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -26,7 +28,16 @@ struct StoreOptions {
   uint32_t maximum_keys = 0;
   uint32_t maximum_text_bytes = 0;
   uint64_t maximum_snapshot_bytes = 0;
+  uint32_t maximum_subscriptions = 0;
+  uint32_t maximum_pending_batches = 0;
 };
+
+class Snapshot;
+class Transaction;
+class ChangeBatchView;
+class Subscription;
+struct UpdateCallbacks;
+struct SubscriptionOptions;
 
 template <typename T>
 class Key {
@@ -40,6 +51,7 @@ class Key {
   friend class Store;
   friend class Snapshot;
   friend class Transaction;
+  friend class AnyKey;
 };
 
 namespace detail {
@@ -173,6 +185,8 @@ class Store {
     native_options.maximum_keys = options.maximum_keys;
     native_options.maximum_text_bytes = options.maximum_text_bytes;
     native_options.maximum_snapshot_bytes = options.maximum_snapshot_bytes;
+    native_options.maximum_subscriptions = options.maximum_subscriptions;
+    native_options.maximum_pending_batches = options.maximum_pending_batches;
     plainroot_state_store* handle = nullptr;
     const Result result = plainroot_state_store_create_v1(
         native.data(), native.size(), &native_options, &handle);
@@ -218,6 +232,31 @@ class Store {
   }
 
   Result snapshot(Snapshot& output) const;
+  Result update(const UpdateCallbacks& callbacks, uint64_t& revision) const;
+  Result set_wakeup(plainroot_state_wakeup_fn_v1 callback,
+                    void* context = nullptr) const noexcept {
+    return handle_ == nullptr
+        ? PLAINROOT_STATE_INVALID_ARGUMENT
+        : plainroot_state_store_set_wakeup_v1(handle_, callback, context);
+  }
+  Result subscribe(SubscriptionOptions options,
+                   Subscription& output) const;
+  Result subscribe_and_snapshot(SubscriptionOptions options,
+                               Subscription& output,
+                               Snapshot& snapshot) const;
+  Result dispatch(uint32_t maximum_batches,
+                  plainroot_state_dispatch_report_v1& report) const noexcept {
+    return handle_ == nullptr
+        ? PLAINROOT_STATE_INVALID_ARGUMENT
+        : plainroot_state_store_dispatch_v1(handle_, maximum_batches,
+                                            &report);
+  }
+  Result discard_notifications(uint32_t& discarded_batches) const noexcept {
+    return handle_ == nullptr
+        ? PLAINROOT_STATE_INVALID_ARGUMENT
+        : plainroot_state_store_discard_notifications_v1(
+              handle_, &discarded_batches);
+  }
 
  private:
   void reset() noexcept {
@@ -228,6 +267,7 @@ class Store {
   plainroot_state_store* handle_ = nullptr;
   friend class Snapshot;
   friend class Transaction;
+  friend class Subscription;
 };
 
 class Snapshot {
@@ -238,12 +278,15 @@ class Snapshot {
   Snapshot& operator=(const Snapshot&) = delete;
 
   Snapshot(Snapshot&& other) noexcept
-      : handle_(std::exchange(other.handle_, nullptr)) {}
+      : handle_(other.owns_handle_
+                    ? std::exchange(other.handle_, nullptr)
+                    : nullptr) {}
 
   Snapshot& operator=(Snapshot&& other) noexcept {
     if (this != &other) {
       reset();
-      handle_ = std::exchange(other.handle_, nullptr);
+      if (other.owns_handle_)
+        handle_ = std::exchange(other.handle_, nullptr);
     }
     return *this;
   }
@@ -256,6 +299,7 @@ class Snapshot {
     if (result == PLAINROOT_STATE_OK) {
       output.reset();
       output.handle_ = handle_;
+      output.owns_handle_ = true;
     }
     return result;
   }
@@ -290,14 +334,20 @@ class Snapshot {
   Result begin(Transaction& output) const;
 
  private:
+  explicit Snapshot(plainroot_state_snapshot* handle, bool owns_handle = true)
+      : handle_(handle), owns_handle_(owns_handle) {}
+
   void reset() noexcept {
-    plainroot_state_snapshot_release_v1(handle_);
+    if (owns_handle_) plainroot_state_snapshot_release_v1(handle_);
     handle_ = nullptr;
+    owns_handle_ = true;
   }
 
   plainroot_state_snapshot* handle_ = nullptr;
+  bool owns_handle_ = true;
   friend class Store;
   friend class Transaction;
+  friend class ChangeBatchView;
 };
 
 class Transaction {
@@ -308,12 +358,15 @@ class Transaction {
   Transaction& operator=(const Transaction&) = delete;
 
   Transaction(Transaction&& other) noexcept
-      : handle_(std::exchange(other.handle_, nullptr)) {}
+      : handle_(other.owns_handle_
+                    ? std::exchange(other.handle_, nullptr)
+                    : nullptr) {}
 
   Transaction& operator=(Transaction&& other) noexcept {
     if (this != &other) {
       reset();
-      handle_ = std::exchange(other.handle_, nullptr);
+      if (other.owns_handle_)
+        handle_ = std::exchange(other.handle_, nullptr);
     }
     return *this;
   }
@@ -335,6 +388,27 @@ class Transaction {
     return handle_ == nullptr || !key.valid()
         ? PLAINROOT_STATE_INVALID_ARGUMENT
         : plainroot_state_transaction_set_v1(handle_, key.key_, &native);
+  }
+
+  template <typename T>
+  Result get(const Key<T>& key, std::optional<T>& output) const {
+    static_assert(detail::supported_type_v<T>,
+                  "unsupported Plainroot state value type");
+    if (handle_ == nullptr || !key.valid())
+      return PLAINROOT_STATE_INVALID_ARGUMENT;
+    plainroot_state_value_v1 value{};
+    value.struct_size = sizeof(value);
+    const Result result =
+        plainroot_state_transaction_get_v1(handle_, key.key_, &value);
+    if (result == PLAINROOT_STATE_NOT_SET) {
+      output.reset();
+      return result;
+    }
+    if (result != PLAINROOT_STATE_OK) return result;
+    T copied{};
+    const Result copy_result = detail::read_value(value, copied);
+    if (copy_result == PLAINROOT_STATE_OK) output = std::move(copied);
+    return copy_result;
   }
 
   template <typename T>
@@ -360,14 +434,336 @@ class Transaction {
   }
 
  private:
+  explicit Transaction(plainroot_state_transaction* handle,
+                       bool owns_handle = true)
+      : handle_(handle), owns_handle_(owns_handle) {}
+
   void reset() noexcept {
-    plainroot_state_transaction_release_v1(handle_);
+    if (owns_handle_) plainroot_state_transaction_release_v1(handle_);
     handle_ = nullptr;
+    owns_handle_ = true;
   }
 
   plainroot_state_transaction* handle_ = nullptr;
+  bool owns_handle_ = true;
   friend class Snapshot;
+  friend class Store;
 };
+
+struct UpdateCallbacks {
+  std::function<Result(const Snapshot&, Transaction&)> transform;
+  std::function<Result(Transaction&)> normalize;
+  std::function<Result(const Transaction&)> check;
+};
+
+class AnyKey {
+ public:
+  AnyKey() = default;
+
+  template <typename T>
+  AnyKey(const Key<T>& key) : key_(key.key_) {}
+
+  bool valid() const noexcept { return key_.schema_id != 0; }
+  plainroot_state_value_type_v1 type() const noexcept { return key_.type; }
+  uint32_t index() const noexcept { return key_.index; }
+  uint64_t schema_id() const noexcept { return key_.schema_id; }
+
+  template <typename T>
+  bool matches(const Key<T>& key) const noexcept {
+    return key_.schema_id == key.key_.schema_id &&
+           key_.index == key.key_.index && key_.type == key.key_.type;
+  }
+
+  friend bool operator==(const AnyKey& left, const AnyKey& right) noexcept {
+    return left.key_.schema_id == right.key_.schema_id &&
+           left.key_.index == right.key_.index &&
+           left.key_.type == right.key_.type;
+  }
+
+ private:
+  plainroot_state_key_v1 key_{};
+  friend class Store;
+  friend class ChangeBatchView;
+};
+
+class ChangeBatchView {
+ public:
+  explicit ChangeBatchView(const plainroot_state_change_batch* batch)
+      : batch_(batch) {}
+
+  ChangeBatchView(const ChangeBatchView&) = delete;
+  ChangeBatchView& operator=(const ChangeBatchView&) = delete;
+
+  Result revision(uint64_t& output) const noexcept {
+    return batch_ == nullptr
+        ? PLAINROOT_STATE_INVALID_ARGUMENT
+        : plainroot_state_change_batch_revision_v1(batch_, &output);
+  }
+
+  Result key_count(size_t& output) const noexcept {
+    return batch_ == nullptr
+        ? PLAINROOT_STATE_INVALID_ARGUMENT
+        : plainroot_state_change_batch_key_count_v1(batch_, &output);
+  }
+
+  Result key(size_t index, AnyKey& output) const noexcept {
+    if (batch_ == nullptr) return PLAINROOT_STATE_INVALID_ARGUMENT;
+    return plainroot_state_change_batch_key_v1(batch_, index, &output.key_);
+  }
+
+  Result before_snapshot(Snapshot& output) const noexcept {
+    if (batch_ == nullptr) return PLAINROOT_STATE_INVALID_ARGUMENT;
+    plainroot_state_snapshot* handle = nullptr;
+    const Result result =
+        plainroot_state_change_batch_before_snapshot_v1(batch_, &handle);
+    if (result == PLAINROOT_STATE_OK) {
+      output.reset();
+      output.handle_ = handle;
+      output.owns_handle_ = true;
+    }
+    return result;
+  }
+
+  Result after_snapshot(Snapshot& output) const noexcept {
+    if (batch_ == nullptr) return PLAINROOT_STATE_INVALID_ARGUMENT;
+    plainroot_state_snapshot* handle = nullptr;
+    const Result result =
+        plainroot_state_change_batch_after_snapshot_v1(batch_, &handle);
+    if (result == PLAINROOT_STATE_OK) {
+      output.reset();
+      output.handle_ = handle;
+      output.owns_handle_ = true;
+    }
+    return result;
+  }
+
+ private:
+  const plainroot_state_change_batch* batch_ = nullptr;
+  friend class Store;
+};
+
+struct SubscriptionOptions {
+  std::vector<AnyKey> keys;
+  std::function<Result(const ChangeBatchView&, bool&)> selector;
+  std::function<Result(const ChangeBatchView&, bool&)> filter;
+  std::function<Result(const ChangeBatchView&)> reaction;
+};
+
+class Subscription {
+ public:
+  Subscription() = default;
+  ~Subscription() { reset(); }
+  Subscription(const Subscription&) = delete;
+  Subscription& operator=(const Subscription&) = delete;
+  Subscription(Subscription&& other) noexcept
+      : handle_(std::exchange(other.handle_, nullptr)) {}
+  Subscription& operator=(Subscription&& other) noexcept {
+    if (this != &other) {
+      reset();
+      handle_ = std::exchange(other.handle_, nullptr);
+    }
+    return *this;
+  }
+
+  bool valid() const noexcept { return handle_ != nullptr; }
+  // Releasing this handle does not unsubscribe; call unsubscribe on the store's
+  // dispatcher thread before dropping the handle or releasing the store.
+  Result unsubscribe(const Store& store) noexcept;
+
+ private:
+  void reset() noexcept {
+    plainroot_state_subscription_release_v1(handle_);
+    handle_ = nullptr;
+  }
+  plainroot_state_subscription* handle_ = nullptr;
+  friend class Store;
+};
+
+inline Result Store::update(const UpdateCallbacks& callbacks,
+                            uint64_t& revision) const {
+  if (handle_ == nullptr || !callbacks.transform)
+    return PLAINROOT_STATE_INVALID_ARGUMENT;
+  struct Context {
+    const UpdateCallbacks* callbacks;
+  } context{&callbacks};
+  const auto transform = +[](
+      const plainroot_state_snapshot* base,
+      plainroot_state_transaction* draft, void* opaque) -> Result {
+    const auto& functions = *static_cast<Context*>(opaque)->callbacks;
+    try {
+      Snapshot snapshot(const_cast<plainroot_state_snapshot*>(base), false);
+      Transaction transaction(draft, false);
+      return functions.transform(snapshot, transaction);
+    } catch (...) {
+      return PLAINROOT_STATE_CALLBACK_FAILED;
+    }
+  };
+  const auto normalize = +[](plainroot_state_transaction* draft,
+                             void* opaque) -> Result {
+    const auto& function = static_cast<Context*>(opaque)->callbacks->normalize;
+    if (!function) return PLAINROOT_STATE_OK;
+    try {
+      Transaction transaction(draft, false);
+      return function(transaction);
+    } catch (...) {
+      return PLAINROOT_STATE_CALLBACK_FAILED;
+    }
+  };
+  const auto check = +[](const plainroot_state_transaction* draft,
+                         void* opaque) -> Result {
+    const auto& function = static_cast<Context*>(opaque)->callbacks->check;
+    if (!function) return PLAINROOT_STATE_OK;
+    try {
+      Transaction transaction(
+          const_cast<plainroot_state_transaction*>(draft), false);
+      return function(transaction);
+    } catch (...) {
+      return PLAINROOT_STATE_CALLBACK_FAILED;
+    }
+  };
+  return plainroot_state_store_update_v1(
+      handle_, transform, normalize, check, &context, &revision);
+}
+
+inline Result Subscription::unsubscribe(const Store& store) noexcept {
+  if (handle_ == nullptr || store.handle_ == nullptr)
+    return PLAINROOT_STATE_INVALID_ARGUMENT;
+  return plainroot_state_subscription_unsubscribe_v1(store.handle_, handle_);
+}
+
+namespace detail {
+
+struct SubscriptionContext {
+  SubscriptionOptions options;
+};
+
+inline Result invoke_selector(const plainroot_state_change_batch* batch,
+                              uint8_t* selected, void* opaque) noexcept {
+  auto& function = static_cast<SubscriptionContext*>(opaque)->options.selector;
+  if (!function) return PLAINROOT_STATE_OK;
+  bool result = true;
+  try {
+    ChangeBatchView view(batch);
+    const auto status = function(view, result);
+    *selected = result ? 1 : 0;
+    return status;
+  } catch (...) {
+    return PLAINROOT_STATE_CALLBACK_FAILED;
+  }
+}
+
+inline Result invoke_filter(const plainroot_state_change_batch* batch,
+                            uint8_t* accepted, void* opaque) noexcept {
+  auto& function = static_cast<SubscriptionContext*>(opaque)->options.filter;
+  if (!function) return PLAINROOT_STATE_OK;
+  bool result = true;
+  try {
+    ChangeBatchView view(batch);
+    const auto status = function(view, result);
+    *accepted = result ? 1 : 0;
+    return status;
+  } catch (...) {
+    return PLAINROOT_STATE_CALLBACK_FAILED;
+  }
+}
+
+inline Result invoke_reaction(const plainroot_state_change_batch* batch,
+                              void* opaque) noexcept {
+  auto& function = static_cast<SubscriptionContext*>(opaque)->options.reaction;
+  try {
+    ChangeBatchView view(batch);
+    return function(view);
+  } catch (...) {
+    return PLAINROOT_STATE_CALLBACK_FAILED;
+  }
+}
+
+inline void destroy_subscription_context(void* opaque) {
+  delete static_cast<SubscriptionContext*>(opaque);
+}
+
+}  // namespace detail
+
+inline Result Store::subscribe(SubscriptionOptions options,
+                               Subscription& output) const {
+  if (handle_ == nullptr || !options.reaction)
+    return PLAINROOT_STATE_INVALID_ARGUMENT;
+  std::vector<plainroot_state_key_v1> keys;
+  try {
+    keys.reserve(options.keys.size());
+    for (const auto& key : options.keys) {
+      if (!key.valid()) return PLAINROOT_STATE_INVALID_ARGUMENT;
+      keys.push_back(key.key_);
+    }
+  } catch (...) {
+    return PLAINROOT_STATE_OUT_OF_MEMORY;
+  }
+  auto* context = new (std::nothrow) detail::SubscriptionContext{
+      std::move(options)};
+  if (context == nullptr) return PLAINROOT_STATE_OUT_OF_MEMORY;
+  plainroot_state_subscription_options_v1 native{};
+  native.struct_size = sizeof(native);
+  native.keys = keys.data();
+  native.key_count = keys.size();
+  native.selector = context->options.selector ? detail::invoke_selector : nullptr;
+  native.filter = context->options.filter ? detail::invoke_filter : nullptr;
+  native.reaction = detail::invoke_reaction;
+  native.context = context;
+  native.destroy_context = detail::destroy_subscription_context;
+  plainroot_state_subscription* handle = nullptr;
+  const Result result =
+      plainroot_state_store_subscribe_v1(handle_, &native, &handle);
+  if (result != PLAINROOT_STATE_OK) {
+    delete context;
+    return result;
+  }
+  output.reset();
+  output.handle_ = handle;
+  return PLAINROOT_STATE_OK;
+}
+
+inline Result Store::subscribe_and_snapshot(SubscriptionOptions options,
+                                            Subscription& output,
+                                            Snapshot& snapshot) const {
+  if (handle_ == nullptr || !options.reaction)
+    return PLAINROOT_STATE_INVALID_ARGUMENT;
+  std::vector<plainroot_state_key_v1> keys;
+  try {
+    keys.reserve(options.keys.size());
+    for (const auto& key : options.keys) {
+      if (!key.valid()) return PLAINROOT_STATE_INVALID_ARGUMENT;
+      keys.push_back(key.key_);
+    }
+  } catch (...) {
+    return PLAINROOT_STATE_OUT_OF_MEMORY;
+  }
+  auto* context = new (std::nothrow) detail::SubscriptionContext{
+      std::move(options)};
+  if (context == nullptr) return PLAINROOT_STATE_OUT_OF_MEMORY;
+  plainroot_state_subscription_options_v1 native{};
+  native.struct_size = sizeof(native);
+  native.keys = keys.data();
+  native.key_count = keys.size();
+  native.selector = context->options.selector ? detail::invoke_selector : nullptr;
+  native.filter = context->options.filter ? detail::invoke_filter : nullptr;
+  native.reaction = detail::invoke_reaction;
+  native.context = context;
+  native.destroy_context = detail::destroy_subscription_context;
+  plainroot_state_subscription* subscription = nullptr;
+  plainroot_state_snapshot* initial = nullptr;
+  const Result result = plainroot_state_store_subscribe_and_snapshot_v1(
+      handle_, &native, &subscription, &initial);
+  if (result != PLAINROOT_STATE_OK) {
+    delete context;
+    return result;
+  }
+  output.reset();
+  output.handle_ = subscription;
+  snapshot.reset();
+  snapshot.handle_ = initial;
+  snapshot.owns_handle_ = true;
+  return PLAINROOT_STATE_OK;
+}
 
 inline Result Store::snapshot(Snapshot& output) const {
   if (handle_ == nullptr) return PLAINROOT_STATE_INVALID_ARGUMENT;

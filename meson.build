@@ -20,6 +20,8 @@ state_library = library(
   'src/store.cpp',
   'src/transaction.cpp',
   'src/value.cpp',
+  'src/notifications.cpp',
+  'src/update.cpp',
   include_directories: public_inc,
   dependencies: [threads_dep],
   cpp_args: ['-DPLAINROOT_STATE_BUILD', '-fvisibility-inlines-hidden'],
@@ -64,6 +66,16 @@ state_api_test = executable(
   install: false,
 )
 test('state-api', state_api_test)
+
+state_stage2_test = executable(
+  'plainroot-state-stage2-test',
+  'tests/stage2_test.cpp',
+  include_directories: public_inc,
+  dependencies: [threads_dep],
+  link_with: state_library,
+  install: false,
+)
+test('state-stage2', state_stage2_test)
 
 state_c_api_test = executable(
   'plainroot-state-c-api-test',
