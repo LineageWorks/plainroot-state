@@ -149,6 +149,9 @@ and diagnostics, and invalidates pending results. Immutable form snapshots
 carry a revision and remain readable after later updates. The controller does
 not run callbacks or start threads; consumers decide which thread performs
 validation and marshal completion to their UI or CLI event loop as needed.
+`clear_validation(field)` removes that field's diagnostics and parsed value,
+returns it to the unvalidated state, and invalidates pending validation while
+preserving the draft, baseline, and touched state.
 
 ## Resource limits
 

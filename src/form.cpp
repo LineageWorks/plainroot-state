@@ -467,6 +467,32 @@ plainroot_state_result_v1 plainroot_state_form_complete_validation_v1(
   });
 }
 
+plainroot_state_result_v1 plainroot_state_form_clear_validation_v1(
+    plainroot_state_form *form, const char *field_name, size_t field_size) {
+  if (form == nullptr) return PLAINROOT_STATE_INVALID_ARGUMENT;
+  return guarded([&]() -> plainroot_state_result_v1 {
+    std::lock_guard lock(form->data->mutex);
+    size_t index = 0;
+    const auto lookup = find_field(*form->data, field_name, field_size, index);
+    if (lookup != PLAINROOT_STATE_OK) return lookup;
+    const auto& current = form->data->fields[index];
+    if (current.validation_state == PLAINROOT_STATE_FORM_UNVALIDATED &&
+        current.diagnostics.empty() && !current.parsed_value)
+      return PLAINROOT_STATE_UNCHANGED;
+    auto candidate = form->data->fields;
+    auto& updated = candidate[index];
+    if (!bump_generation(updated))
+      return PLAINROOT_STATE_REVISION_EXHAUSTED;
+    updated.validation_state = PLAINROOT_STATE_FORM_UNVALIDATED;
+    updated.diagnostics.clear();
+    updated.parsed_value.reset();
+    if (!bump_revision(*form->data))
+      return PLAINROOT_STATE_REVISION_EXHAUSTED;
+    form->data->fields.swap(candidate);
+    return PLAINROOT_STATE_OK;
+  });
+}
+
 plainroot_state_result_v1 plainroot_state_form_accept_v1(
     plainroot_state_form *form) {
   if (form == nullptr) return PLAINROOT_STATE_INVALID_ARGUMENT;

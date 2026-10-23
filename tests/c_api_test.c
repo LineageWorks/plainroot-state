@@ -146,6 +146,37 @@ static int test_form_c_api(void) {
         field.parsed_value.type == PLAINROOT_STATE_VALUE_I64 &&
         field.parsed_value.as.i64 == 5 &&
         field.accepted_value.as.i64 == 4 && field.dirty == 1);
+  CHECK(plainroot_state_form_clear_validation_v1(form, "age", 3) ==
+        PLAINROOT_STATE_OK);
+  plainroot_state_form_snapshot_release_v1(snapshot);
+  CHECK(plainroot_state_form_snapshot_acquire_v1(form, &snapshot) ==
+        PLAINROOT_STATE_OK);
+  field = (plainroot_state_form_field_v1){0};
+  field.struct_size = sizeof(field);
+  CHECK(plainroot_state_form_snapshot_field_v1(snapshot, 0, &field) ==
+        PLAINROOT_STATE_OK);
+  CHECK(field.draft_size == 1 && memcmp(field.draft, "5", 1) == 0 &&
+        field.touched == 1 &&
+        field.validation_state == PLAINROOT_STATE_FORM_UNVALIDATED &&
+        field.diagnostic_count == 0 && field.has_parsed_value == 0);
+  CHECK(plainroot_state_form_begin_validation_v1(form, "age", 3,
+                                                  &generation) ==
+        PLAINROOT_STATE_OK);
+  CHECK(plainroot_state_form_clear_validation_v1(form, "age", 3) ==
+        PLAINROOT_STATE_OK);
+  CHECK(plainroot_state_form_complete_validation_v1(
+            form, "age", 3, generation, 1, &parsed, NULL, 0,
+            &applied) == PLAINROOT_STATE_STALE);
+  CHECK(applied == 0);
+  plainroot_state_form_snapshot_release_v1(snapshot);
+  CHECK(plainroot_state_form_snapshot_acquire_v1(form, &snapshot) ==
+        PLAINROOT_STATE_OK);
+  CHECK(plainroot_state_form_begin_validation_v1(form, "age", 3,
+                                                  &generation) ==
+        PLAINROOT_STATE_OK);
+  CHECK(plainroot_state_form_complete_validation_v1(
+            form, "age", 3, generation, 1, &parsed, NULL, 0,
+            &applied) == PLAINROOT_STATE_OK);
   CHECK(plainroot_state_form_accept_v1(form) == PLAINROOT_STATE_OK);
   plainroot_state_form_snapshot_release_v1(snapshot);
   CHECK(plainroot_state_form_snapshot_acquire_v1(form, &snapshot) ==

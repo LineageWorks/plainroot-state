@@ -119,6 +119,11 @@ plainroot_state_form_complete_validation_v1(
     const plainroot_state_value_v1 *parsed_value,
     const plainroot_state_form_diagnostic_v1 *diagnostics,
     size_t diagnostic_count, uint8_t *applied);
+/* Clears validation output and invalidates in-flight validation while keeping
+ * the current draft, baseline, and touched state. */
+PLAINROOT_STATE_API plainroot_state_result_v1
+plainroot_state_form_clear_validation_v1(
+    plainroot_state_form *form, const char *field, size_t field_size);
 /* Accept copies valid drafts into their baselines. Reset restores the latest
  * accepted baselines and invalidates outstanding validation generations. */
 PLAINROOT_STATE_API plainroot_state_result_v1

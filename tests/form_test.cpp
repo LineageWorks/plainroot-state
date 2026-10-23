@@ -91,6 +91,15 @@ bool test_form_lifecycle_and_stale_results() {
         description.diagnostics[0].code == "too_short");
   CHECK(form.accept() == PLAINROOT_STATE_REJECTED);
 
+  CHECK(form.clear_validation("description"sv) == PLAINROOT_STATE_OK);
+  FormSnapshot cleared_validation;
+  CHECK(form.snapshot(cleared_validation) == PLAINROOT_STATE_OK);
+  CHECK(cleared_validation.field(1, description) == PLAINROOT_STATE_OK);
+  CHECK(description.draft == "Initial details" && description.touched &&
+        description.validation_state == PLAINROOT_STATE_FORM_UNVALIDATED &&
+        description.diagnostics.empty());
+  CHECK(form.clear_validation("description"sv) == PLAINROOT_STATE_UNCHANGED);
+
   uint64_t stale_after_reset = 0;
   CHECK(form.begin_validation("title"sv, stale_after_reset) ==
         PLAINROOT_STATE_OK);

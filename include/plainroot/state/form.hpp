@@ -373,6 +373,12 @@ class FormController {
       return PLAINROOT_STATE_INTERNAL_ERROR;
     }
   }
+  Result clear_validation(std::string_view field) noexcept {
+    return handle_ == nullptr
+        ? PLAINROOT_STATE_INVALID_ARGUMENT
+        : plainroot_state_form_clear_validation_v1(
+              handle_, field.data(), field.size());
+  }
   Result accept() noexcept {
     return handle_ == nullptr ? PLAINROOT_STATE_INVALID_ARGUMENT
                               : plainroot_state_form_accept_v1(handle_);
