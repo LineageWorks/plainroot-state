@@ -170,8 +170,9 @@ The standalone store, update hooks, bounded ordered notifications, owner-thread
 dispatch, and headless form controller are in place. The separate
 `plainroot-validation` library provides parsing and validation. `plainroot-toolkit`
 adapts store notifications to its application loop, and Lua views can bind
-selected values to an application-owned store. Lua form-controller bindings
-remain toolkit work. See the
+selected values to an application-owned store or form controller. Lua views
+create a local form controller by default; a host can supply a retained
+app-owned controller when form drafts must outlive a view. See the
 [state management roadmap](../plainroot-docs/plainroot-state-roadmap.md) for
 the API decisions and delivery sequence.
 

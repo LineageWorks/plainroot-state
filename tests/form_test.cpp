@@ -25,6 +25,7 @@ bool test_form_lifecycle_and_stale_results() {
   CHECK(FormController::create({{"title", "First"sv},
                                 {"description", "Initial details"sv}},
                                form) == PLAINROOT_STATE_OK);
+  CHECK(form.native_handle() != nullptr);
 
   FormSnapshot initial;
   CHECK(form.snapshot(initial) == PLAINROOT_STATE_OK);

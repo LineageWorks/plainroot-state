@@ -281,6 +281,10 @@ class FormController {
 
   bool valid() const noexcept { return handle_ != nullptr; }
 
+  /* Borrowed C handle for adapters. The handle remains valid while this
+   * controller stays alive; adapters that outlive the call must retain it. */
+  plainroot_state_form* native_handle() const noexcept { return handle_; }
+
   Result set_draft(std::string_view field, std::string_view draft,
                    uint64_t& generation, bool mark_touched = true) noexcept {
     return handle_ == nullptr

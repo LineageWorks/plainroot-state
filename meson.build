@@ -70,6 +70,15 @@ state_api_test = executable(
 )
 test('state-api', state_api_test)
 
+state_revision_exhaustion_test = executable(
+  'plainroot-state-revision-exhaustion-test',
+  'tests/revision_exhaustion_test.cpp',
+  include_directories: [public_inc, include_directories('src')],
+  link_with: state_library,
+  install: false,
+)
+test('state-revision-exhaustion', state_revision_exhaustion_test)
+
 state_stage2_test = executable(
   'plainroot-state-stage2-test',
   'tests/stage2_test.cpp',
