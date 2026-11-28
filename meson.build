@@ -67,6 +67,7 @@ state_api_test = executable(
   include_directories: public_inc,
   link_with: state_library,
   install: false,
+  build_by_default: get_option('build_tests'),
 )
 test('state-api', state_api_test)
 
@@ -76,6 +77,7 @@ state_revision_exhaustion_test = executable(
   include_directories: [public_inc, include_directories('src')],
   link_with: state_library,
   install: false,
+  build_by_default: get_option('build_tests'),
 )
 test('state-revision-exhaustion', state_revision_exhaustion_test)
 
@@ -86,6 +88,7 @@ state_stage2_test = executable(
   dependencies: [threads_dep],
   link_with: state_library,
   install: false,
+  build_by_default: get_option('build_tests'),
 )
 test('state-stage2', state_stage2_test)
 
@@ -95,6 +98,7 @@ state_c_api_test = executable(
   include_directories: public_inc,
   link_with: state_library,
   install: false,
+  build_by_default: get_option('build_tests'),
 )
 test('state-c-api', state_c_api_test)
 
@@ -105,6 +109,7 @@ state_concurrency_test = executable(
   dependencies: [threads_dep],
   link_with: state_library,
   install: false,
+  build_by_default: get_option('build_tests'),
 )
 test('state-concurrency', state_concurrency_test, timeout: 30)
 
@@ -114,5 +119,6 @@ state_form_test = executable(
   include_directories: public_inc,
   link_with: state_library,
   install: false,
+  build_by_default: get_option('build_tests'),
 )
 test('state-form', state_form_test)
