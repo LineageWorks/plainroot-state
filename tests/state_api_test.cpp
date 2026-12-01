@@ -177,6 +177,9 @@ bool test_snapshot_and_transaction_semantics() {
   CHECK(before_close.begin(after_close) == PLAINROOT_STATE_OK);
   CHECK(after_close.set(enabled, false) == PLAINROOT_STATE_OK);
 
+  CHECK(store.retain(store) == PLAINROOT_STATE_OK && store.valid());
+  CHECK(before_close.retain(before_close) == PLAINROOT_STATE_OK &&
+        before_close.valid());
   Store retained_store;
   CHECK(store.retain(retained_store) == PLAINROOT_STATE_OK);
   Snapshot retained_from_store;

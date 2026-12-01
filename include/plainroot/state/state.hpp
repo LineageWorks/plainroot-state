@@ -201,6 +201,7 @@ class Store {
 
   Result retain(Store& output) const noexcept {
     if (handle_ == nullptr) return PLAINROOT_STATE_INVALID_ARGUMENT;
+    if (this == &output) return PLAINROOT_STATE_OK;
     const Result result = plainroot_state_store_retain_v1(handle_);
     if (result == PLAINROOT_STATE_OK) {
       output.reset();
@@ -295,6 +296,7 @@ class Snapshot {
 
   Result retain(Snapshot& output) const noexcept {
     if (handle_ == nullptr) return PLAINROOT_STATE_INVALID_ARGUMENT;
+    if (this == &output) return PLAINROOT_STATE_OK;
     const Result result = plainroot_state_snapshot_retain_v1(handle_);
     if (result == PLAINROOT_STATE_OK) {
       output.reset();
