@@ -367,10 +367,12 @@ plainroot_state_store_dispatch_v1(plainroot_state_store *store,
         bool accepted = true;
         bool callback_ok = run_callback(subscription->selector, pending.batch,
                                         *subscription, accepted);
-        if (callback_ok && accepted)
+        if (callback_ok && accepted &&
+            subscription->active.load(std::memory_order_acquire))
           callback_ok = run_callback(subscription->filter, pending.batch,
                                      *subscription, accepted);
-        if (callback_ok && accepted)
+        if (callback_ok && accepted &&
+            subscription->active.load(std::memory_order_acquire))
           callback_ok = run_reaction(pending.batch, *subscription);
         subscription->callback_running = false;
 

@@ -530,6 +530,42 @@ bool test_self_unsubscribe_defers_context_destruction() {
   return true;
 }
 
+bool test_unsubscribe_between_callbacks() {
+  Store store;
+  Key<int64_t> count;
+  Key<std::string> name;
+  CHECK(create_store(store, count, name));
+  int64_t value = 0;
+  for (const bool cancel_in_selector : {true, false}) {
+    Subscription subscription;
+    SubscriptionOptions options;
+    bool filtered = false;
+    bool reacted = false;
+    options.selector = [&](const ChangeBatchView&, bool& selected) {
+      selected = true;
+      if (cancel_in_selector) return subscription.unsubscribe(store);
+      return PLAINROOT_STATE_OK;
+    };
+    options.filter = [&](const ChangeBatchView&, bool& accepted) {
+      filtered = true;
+      accepted = true;
+      return subscription.unsubscribe(store);
+    };
+    options.reaction = [&](const ChangeBatchView&) {
+      reacted = true;
+      return PLAINROOT_STATE_OK;
+    };
+    CHECK(store.subscribe(std::move(options), subscription) ==
+          PLAINROOT_STATE_OK);
+    CHECK(set_count(store, count, ++value));
+    plainroot_state_dispatch_report_v1 report{};
+    report.struct_size = sizeof(report);
+    CHECK(store.dispatch(1, report) == PLAINROOT_STATE_OK);
+    CHECK(filtered == !cancel_in_selector && !reacted);
+  }
+  return true;
+}
+
 bool test_subscribe_and_snapshot_commit_race() {
   Store store;
   Key<int64_t> count;
@@ -590,6 +626,8 @@ int main() {
   if (!test_clear_wakeup_after_close())
     return 1;
   if (!test_self_unsubscribe_defers_context_destruction())
+    return 1;
+  if (!test_unsubscribe_between_callbacks())
     return 1;
   if (!test_subscribe_and_snapshot_commit_race())
     return 1;
