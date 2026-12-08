@@ -1,3 +1,8 @@
+/**
+ * @file
+ * @brief C++ ownership and typed conveniences for state forms.
+ */
+
 #ifndef PLAINROOT_STATE_FORM_HPP
 #define PLAINROOT_STATE_FORM_HPP
 

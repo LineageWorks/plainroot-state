@@ -1,3 +1,12 @@
+/**
+ * @file
+ * @brief C++ handles and typed wrappers for state values and subscriptions.
+ *
+ * The move-only wrappers manage C handles. Keys retain their declared type
+ * and store schema identity. A failed optimistic update can be retried using
+ * a new snapshot and draft.
+ */
+
 #ifndef PLAINROOT_STATE_STATE_HPP
 #define PLAINROOT_STATE_STATE_HPP
 

@@ -1,3 +1,8 @@
+/**
+ * @file
+ * @brief Symbol visibility annotations for the State shared library.
+ */
+
 #ifndef PLAINROOT_STATE_EXPORT_H
 #define PLAINROOT_STATE_EXPORT_H
 
